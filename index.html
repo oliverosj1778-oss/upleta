@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🎰 Procesador Lotería — CORREGIDO (números no son nombre)</title>
+    <style>
+        * { box-sizing: border-box; font-family: 'Segoe UI', Roboto, sans-serif; }
+        body { background: #0b2b26; margin: 0; min-height: 100vh; display: flex; justify-content: center; align-items: center; padding: 20px; }
+        .card { background: #f6f9f7; border-radius: 32px; box-shadow: 0 20px 40px rgba(0,20,10,0.6); width: 100%; max-width: 1100px; padding: 30px; }
+        textarea { width: 100%; height: 200px; padding: 20px; border: 2px solid #b0d4c5; border-radius: 24px; font-family: 'Courier New', monospace; }
+        button { padding: 12px 24px; border-radius: 60px; background: #1b5e4a; color: white; border: none; cursor: pointer; margin: 5px; }
+        pre { background: #f1f9f5; padding: 15px; border-radius: 16px; white-space: pre-wrap; }
+        .alert-box { background: #fff1e0; border-left: 6px solid #e67e22; padding: 15px; border-radius: 16px; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h1>🎯 Procesador (números no son nombre)</h1>
+    <textarea id="inputMensajes" placeholder="Pega los mensajes..."></textarea>
+    <div>
+        <button onclick="procesarMensajes()">⚙️ Procesar</button>
+        <button onclick="copiarValidas()">📋 Copiar jugadas</button>
+        <button onclick="copiarAlertas()">⚠️ Copiar alertas</button>
+        <button onclick="enviarASheets()" style="background: #0f9d58; font-weight: bold;">
+    📤 GUARDAR EN BASE DE DATOS
+</button>
+<button onclick="probarConexion()" style="background: #4285f4;">
+    🔌 Probar conexión
+</button>
+    </div>
+    <h3>🟢 JUGADAS VÁLIDAS</h3>
+    <pre id="bloqueValidas">(aquí aparecerán)</pre>
+    <h3>🔴 ALERTAS</h3>
+    <div id="bloqueAlertas" class="alert-box">✅ Sin alertas</div>
+</div>
+
+<script>
+    function formatearNombre(raw) {
+        if (!raw) return '';
+        // Limpiar pero conservar puntos si están entre letras (ej: C.C)
+        let limpio = raw.replace(/[^\w\sáéíóúñÁÉÍÓÚÑ.]/g, ' ').trim();
+        let palabras = limpio.split(/\s+/).filter(p => p.length > 0).slice(0,4);
+        return palabras.join(' ').toUpperCase().trim();
+    }
+
+    function extraerTelefono(linea) {
+        let match = linea.match(/\+(\d+)[-\s]?(\d+)?[-\s]?(\d{4})/);
+        if (match) {
+            return (match[1] || '') + (match[2] || '') + (match[3] || '');
+        }
+        return '';
+    }
+
+    function ultimos4Digitos(telefono) {
+        return telefono.slice(-4);
+    }
+
+    function esNumeroValido(n) {
+        if (n === '00' || n === '0') return true;
+        let num = parseInt(n, 10);
+        return num >= 1 && num <= 36;
+    }
+
+    function convertirNumero(n) {
+        if (n === '00') return '38';
+        if (n === '0') return '37';
+        return n;
+    }
+
+    function detectarNombre(textoCompleto) {
+        // Buscar abreviaturas como "C.C", "K.C.D.L"
+        let matchAbrev = textoCompleto.match(/([A-Za-z]\.){1,3}[A-Za-z]?/);
+        if (matchAbrev) {
+            let nombre = matchAbrev[0];
+            let resto = textoCompleto.replace(nombre, '').trim();
+            return {
+                nombre: formatearNombre(nombre),
+                resto
+            };
+        }
+        
+        let palabras = textoCompleto.split(' ').filter(p => p.length > 0);
+        
+        // Buscar al INICIO: acumular mientras tengan letras
+        let nombreInicio = [];
+        for (let i = 0; i < palabras.length; i++) {
+            if (/[a-zA-ZáéíóúñÁÉÍÓÚÑ]/.test(palabras[i])) {
+                nombreInicio.push(palabras[i]);
+                if (nombreInicio.length >= 4) break;
+            } else {
+                break;
+            }
+        }
+        if (nombreInicio.length > 0) {
+            let nombre = nombreInicio.join(' ');
+            let resto = palabras.slice(nombreInicio.length).join(' ');
+            return {
+                nombre: formatearNombre(nombre),
+                resto
+            };
+        }
+        
+        // Buscar al FINAL: acumular mientras tengan letras
+        let nombreFinal = [];
+        for (let i = palabras.length - 1; i >= 0; i--) {
+            if (/[a-zA-ZáéíóúñÁÉÍÓÚÑ]/.test(palabras[i])) {
+                nombreFinal.unshift(palabras[i]);
+                if (nombreFinal.length >= 4) break;
+            } else {
+                break;
+            }
+        }
+        if (nombreFinal.length > 0) {
+            let nombre = nombreFinal.join(' ');
+            let resto = palabras.slice(0, palabras.length - nombreFinal.length).join(' ');
+            return {
+                nombre: formatearNombre(nombre),
+                resto
+            };
+        }
+        
+        return { nombre: '', resto: textoCompleto };
+    }
+
+    function procesarMensajes() {
+        const texto = document.getElementById('inputMensajes').value;
+        if (!texto.trim()) return;
+
+        const lineas = texto.split('\n');
+        let jugadas = [];
+        let alertas = [];
+
+        let i = 0;
+        while (i < lineas.length) {
+            while (i < lineas.length && !lineas[i].trim().startsWith('[')) i++;
+            if (i >= lineas.length) break;
+
+            let linea = lineas[i].trim();
+            let telefono = extraerTelefono(linea);
+            let ultimos4 = ultimos4Digitos(telefono);
+
+            let idxDosPuntos = linea.lastIndexOf(':');
+            if (idxDosPuntos === -1) { i++; continue; }
+
+            let contenidoReal = linea.substring(idxDosPuntos + 1).trim();
+            let bloque = [contenidoReal];
+            i++;
+
+            while (i < lineas.length && !lineas[i].trim().startsWith('[')) {
+                let sig = lineas[i].trim();
+                if (sig) bloque.push(sig);
+                i++;
+            }
+
+            // Detectar nombre en el bloque completo
+            let textoCompleto = bloque.join(' ');
+            let { nombre: nombreBloque, resto: restoBloque } = detectarNombre(textoCompleto);
+            let nombreDefinitivo = nombreBloque ? nombreBloque : `TLF${ultimos4}`;
+            let restoGeneral = restoBloque;
+
+            // Procesar cada línea individualmente
+            for (let lineaBloque of bloque) {
+                if (!lineaBloque.trim()) continue;
+                
+                let restoLinea = lineaBloque;
+                let nombreLinea = null;
+                
+                // Buscar nombre al final de la línea
+                let palabrasLinea = restoLinea.split(' ').filter(p => p.length > 0);
+                let nombreFinalLinea = [];
+                for (let i = palabrasLinea.length - 1; i >= 0; i--) {
+                    if (/[a-zA-ZáéíóúñÁÉÍÓÚÑ]/.test(palabrasLinea[i])) {
+                        nombreFinalLinea.unshift(palabrasLinea[i]);
+                        if (nombreFinalLinea.length >= 4) break;
+                    } else {
+                        break;
+                    }
+                }
+                if (nombreFinalLinea.length > 0) {
+                    nombreLinea = formatearNombre(nombreFinalLinea.join(' '));
+                    restoLinea = palabrasLinea.slice(0, palabrasLinea.length - nombreFinalLinea.length).join(' ');
+                }
+                
+                let nombreActual = nombreLinea || nombreDefinitivo;
+                
+                // Extraer números de esta línea
+                let tokens = restoLinea.split(/[\/\,\*\_\(\)\+\%\=\&\#\.\s-]+/)
+                                      .map(t => t.trim())
+                                      .filter(t => t.length > 0);
+                
+                let numerosLinea = [];
+                for (let t of tokens) {
+                    if (/^\d{1,2}$/.test(t) && esNumeroValido(t)) {
+                        numerosLinea.push(convertirNumero(t));
+                    }
+                }
+                
+                // Formar dupletas
+                for (let k = 0; k + 1 < numerosLinea.length; k += 2) {
+                    let n1 = numerosLinea[k];
+                    let n2 = numerosLinea[k+1];
+                    if (n1 === n2) {
+                        alertas.push(`❌ Dupleta repetida (${n1} ${n2}) de ${nombreActual} → ELIMINADA`);
+                    } else {
+                        jugadas.push(`${nombreActual}\t${n1}\t${n2}`);
+                    }
+                }
+                
+                if (numerosLinea.length % 2 !== 0) {
+                    alertas.push(`⚠️ Número suelto ignorado de ${nombreActual}: ${numerosLinea[numerosLinea.length-1]}`);
+                }
+            }
+        }
+
+        document.getElementById('bloqueValidas').innerText = jugadas.join('\n') || '(no hay jugadas)';
+        document.getElementById('bloqueAlertas').innerHTML = alertas.length ? alertas.join('<br>') : '✅ Sin alertas';
+    }
+
+    function copiarValidas() {
+        let t = document.getElementById('bloqueValidas').innerText;
+        if (t.includes('(no hay)')) return alert('No hay datos');
+        navigator.clipboard.writeText(t).then(() => alert('✅ Copiado'));
+    }
+    function copiarAlertas() {
+        let t = document.getElementById('bloqueAlertas').innerText;
+        if (t === '✅ Sin alertas') return alert('Sin alertas');
+        navigator.clipboard.writeText(t).then(() => alert('✅ Alertas copiadas'));
+    }
+
+
+
+    // ========== ENVÍO A GOOGLE SHEETS ==========
+
+async function enviarASheets() {
+    const jugadas = document.getElementById('bloqueValidas').innerText;
+    const alertas = document.getElementById('bloqueAlertas').innerText;
+    
+    if (!jugadas || jugadas.includes('(no hay)')) {
+        alert('❌ No hay jugadas para enviar');
+        return;
+    }
+    
+    // Convertir jugadas a array (cada línea es una jugada)
+    const jugadasArray = jugadas.split('\n').filter(j => j.trim());
+    
+    // Tu URL de Apps Script (CAMBIA ESTO)
+    const API_URL = 'https://script.google.com/macros/s/AKfycbyNn8gkpQngUHFoTqeC-H_2DB6O5eusbTCtIQkOjsTaIxuhymanFjLZP-JfOAEQ6dah/exec'; // CAMBIA ESTO
+
+    
+    const btn = event.target;
+    const textoOriginal = btn.innerText;
+    btn.innerText = '⏳ Guardando...';
+    btn.disabled = true;
+    
+    try {
+        // Usamos fetch con modo no-cors (no podemos leer respuesta)
+        await fetch(API_URL, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: new URLSearchParams({
+                jugadas: JSON.stringify(jugadasArray),
+                alertas: alertas
+                // 👈 ELIMINAMOS mensajeOriginal
+            })
+        });
+        
+        alert('✅ Datos guardados en Google Sheets');
+        
+    } catch(error) {
+        alert('❌ Error al guardar:\n' + error);
+    } finally {
+        btn.innerText = textoOriginal;
+        btn.disabled = false;
+    }
+}
+// Función para probar la conexión
+async function probarConexion() {
+    try {
+        const response = await fetch(API_URL);
+        const texto = await response.text();
+        alert('✅ API conectada:\n' + texto.substring(0, 100));
+    } catch(error) {
+        alert('❌ Error de conexión:\n' + error);
+    }
+}
+</script>
+</body>
+</html>
+
